@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Tổng hợp doanh thu CGV/Galaxy từ PDF</title>
+    <style>
+        :root{
+          --primary:#1e3a8a; --primary-light:#3b5bdb; --bg:#f4f6fb; --border:#dde3ee; --text:#1f2937;
+        }
+        *{box-sizing:border-box;}
+        body{font-family:'Segoe UI',Arial,sans-serif;background:var(--bg);margin:0;color:var(--text);}
+        header{background:var(--primary);color:#fff;padding:20px 32px;}
+        header h1{margin:0;font-size:20px;}
+        header p{margin:4px 0 0;font-size:13px;opacity:.85;}
+        .container{max-width:1100px;margin:24px auto;padding:0 20px;}
+        .card{background:#fff;border:1px solid var(--border);border-radius:10px;padding:20px;margin-bottom:20px;box-shadow:0 1px 3px rgba(0,0,0,.04);}
+        .dropzone{border:2px dashed #a9b6d4;border-radius:10px;padding:36px;text-align:center;cursor:pointer;transition:.15s;background:#fafbff;}
+        .dropzone.dragover{background:#eef2ff;border-color:var(--primary-light);}
+        .dropzone p{margin:6px 0;color:#556;}
+        .dropzone strong{color:var(--primary);}
+        #fileInput{display:none;}
+        .file-list{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px;}
+        .file-chip{background:#eef1fb;border:1px solid var(--border);border-radius:20px;padding:6px 12px;font-size:13px;display:flex;align-items:center;gap:8px;}
+        .file-chip button{border:none;background:none;color:#a00;cursor:pointer;font-weight:bold;}
+        .actions{margin-top:18px;display:flex;gap:12px;}
+        button.btn{border:none;border-radius:6px;padding:10px 18px;font-size:14px;cursor:pointer;font-weight:600;}
+        .btn-primary{background:var(--primary);color:#fff;}
+        .btn-primary:disabled{background:#a9b6d4;cursor:not-allowed;}
+        .btn-secondary{background:#fff;color:var(--primary);border:1px solid var(--primary);}
+        table{width:100%;border-collapse:collapse;font-size:13px;}
+        th,td{border:1px solid var(--border);padding:8px 10px;text-align:left;}
+        th{background:#eef1fb;position:sticky;top:0;}
+        tbody tr:nth-child(even){background:#fafbfe;}
+        .table-wrap{max-height:480px;overflow:auto;border:1px solid var(--border);border-radius:8px;}
+        .summary-bar{display:flex;gap:24px;margin-bottom:14px;font-size:13px;flex-wrap:wrap;}
+        .summary-bar div{background:#eef1fb;border-radius:8px;padding:8px 14px;}
+        .summary-bar b{color:var(--primary);}
+        .status{font-size:13px;margin-top:10px;color:#555;}
+        .status.error{color:#b00020;}
+        .hidden{display:none;}
+        .spinner{display:inline-block;width:14px;height:14px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:spin .7s linear infinite;margin-right:6px;vertical-align:middle;}
+        @keyframes spin{to{transform:rotate(360deg);}}
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>📊 Tổng hợp doanh thu vé rạp (PDF ➜ Excel)</h1>
+    <p>Tải lên báo cáo "Detailed Distributors Report" (Vista) dạng PDF, hệ thống tự nhận diện Rạp / Phim / Phòng chiếu / Ngày và xuất file Excel tổng hợp.</p>
+</header>
+
+<div class="container">
+
+    <div class="card">
+        <div class="dropzone" id="dropzone">
+            <p>📄 <strong>Kéo & thả</strong> file PDF vào đây, hoặc <strong>bấm để chọn file</strong></p>
+            <p style="font-size:12px;color:#8a93a6;">Có thể chọn nhiều file PDF cùng lúc</p>
+            <input type="file" id="fileInput" accept="application/pdf" multiple>
+        </div>
+        <div class="file-list" id="fileList"></div>
+
+        <div class="actions">
+            <button class="btn btn-secondary" id="previewBtn" disabled>👁 Xem trước dữ liệu</button>
+            <button class="btn btn-primary" id="exportBtn" disabled>⬇️ Xuất file Excel tổng hợp</button>
+        </div>
+        <div class="status" id="status"></div>
+    </div>
+
+    <div class="card hidden" id="previewCard">
+        <div class="summary-bar" id="summaryBar"></div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                <tr>
+                    <th>Ngày</th><th>Rạp</th><th>Phòng</th><th>Phim</th>
+                    <th>Số vé</th><th>Gross</th><th>Tax</th><th>Net</th><th>File nguồn</th>
+                </tr>
+                </thead>
+                <tbody id="previewBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+</div>
+
+<script>
+    let selectedFiles = [];
+
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('fileInput');
+    const fileList = document.getElementById('fileList');
+    const previewBtn = document.getElementById('previewBtn');
+    const exportBtn = document.getElementById('exportBtn');
+    const statusEl = document.getElementById('status');
+    const previewCard = document.getElementById('previewCard');
+    const previewBody = document.getElementById('previewBody');
+    const summaryBar = document.getElementById('summaryBar');
+
+    dropzone.addEventListener('click', () => fileInput.click());
+    dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('dragover'); });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+    dropzone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      addFiles(e.dataTransfer.files);
+    });
+    fileInput.addEventListener('change', e => addFiles(e.target.files));
+
+    function addFiles(fileListObj) {
+      for (const f of fileListObj) {
+        if (f.type === 'application/pdf' && !selectedFiles.some(x => x.name === f.name && x.size === f.size)) {
+          selectedFiles.push(f);
+        }
+      }
+      renderFileChips();
+    }
+
+    function renderFileChips() {
+      fileList.innerHTML = '';
+      selectedFiles.forEach((f, idx) => {
+        const chip = document.createElement('div');
+        chip.className = 'file-chip';
+        chip.innerHTML = `📎 ${f.name} <button data-idx="${idx}">✕</button>`;
+        fileList.appendChild(chip);
+      });
+      fileList.querySelectorAll('button').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedFiles.splice(Number(btn.dataset.idx), 1);
+          renderFileChips();
+        });
+      });
+      const hasFiles = selectedFiles.length > 0;
+      previewBtn.disabled = !hasFiles;
+      exportBtn.disabled = !hasFiles;
+    }
+
+    function buildFormData() {
+      const fd = new FormData();
+      selectedFiles.forEach(f => fd.append('files', f));
+      return fd;
+    }
+
+    function setStatus(msg, isError) {
+      statusEl.textContent = msg;
+      statusEl.className = 'status' + (isError ? ' error' : '');
+    }
+
+    previewBtn.addEventListener('click', async () => {
+      setStatus('⏳ Đang phân tích file PDF...');
+      previewBtn.disabled = true;
+      try {
+        const res = await fetch('/api/reports/preview', { method: 'POST', body: buildFormData() });
+        if (!res.ok) throw new Error('Server trả về lỗi ' + res.status);
+        const data = await res.json();
+        renderPreview(data);
+        setStatus(`✅ Đã trích xuất ${data.length} dòng dữ liệu.`);
+      } catch (err) {
+        setStatus('❌ Lỗi khi xử lý file: ' + err.message, true);
+      } finally {
+        previewBtn.disabled = false;
+      }
+    });
+
+    exportBtn.addEventListener('click', async () => {
+      setStatus('⏳ Đang tạo file Excel...');
+      exportBtn.disabled = true;
+      try {
+        const res = await fetch('/api/reports/export', { method: 'POST', body: buildFormData() });
+        if (!res.ok) throw new Error('Server trả về lỗi ' + res.status);
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'Bao_cao_doanh_thu_tong_hop.xlsx';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+        setStatus('✅ Đã tải file Excel thành công.');
+      } catch (err) {
+        setStatus('❌ Lỗi khi xuất Excel: ' + err.message, true);
+      } finally {
+        exportBtn.disabled = false;
+      }
+    });
+
+    function renderPreview(data) {
+      previewCard.classList.remove('hidden');
+      previewBody.innerHTML = '';
+
+      let totalAdmits = 0, totalGross = 0, totalTax = 0, totalNet = 0;
+      const cinemas = new Set();
+
+      data.sort((a, b) => {
+        return a.cinemaName.localeCompare(b.cinemaName)
+          || a.roomNumber - b.roomNumber
+          || a.date.localeCompare(b.date)
+          || a.movieName.localeCompare(b.movieName);
+      });
+
+      data.forEach(row => {
+        cinemas.add(row.cinemaName);
+        totalAdmits += row.admits;
+        totalGross += row.gross;
+        totalTax += row.tax;
+        totalNet += row.net;
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${formatDate(row.date)}</td>
+          <td>${row.cinemaName}</td>
+          <td>${row.room}</td>
+          <td>${row.movieName}</td>
+          <td style="text-align:right">${row.admits}</td>
+          <td style="text-align:right">${formatNum(row.gross)}</td>
+          <td style="text-align:right">${formatNum(row.tax)}</td>
+          <td style="text-align:right">${formatNum(row.net)}</td>
+          <td>${row.sourceFile ?? ''}</td>
+        `;
+        previewBody.appendChild(tr);
+      });
+
+      summaryBar.innerHTML = `
+        <div>Số rạp: <b>${cinemas.size}</b></div>
+        <div>Số dòng: <b>${data.length}</b></div>
+        <div>Tổng số vé: <b>${totalAdmits}</b></div>
+        <div>Tổng Gross: <b>${formatNum(totalGross)}</b></div>
+        <div>Tổng Tax: <b>${formatNum(totalTax)}</b></div>
+        <div>Tổng Net: <b>${formatNum(totalNet)}</b></div>
+      `;
+    }
+
+    function formatNum(n) {
+      return Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function formatDate(isoDate) {
+      const [y, m, d] = isoDate.split('-');
+      return `${d}/${m}/${y}`;
+    }
+</script>
+</body>
+</html>
